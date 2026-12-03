@@ -1,18 +1,32 @@
-"""Agent loop：讓 Claude 反覆使用工具，直到能回答使用者的問題。"""
+"""Agent loop：讓模型反覆使用工具，直到能回答使用者的問題。
+
+這裡只認識 llm.py 的中立型別，不認識任何 SDK。
+"""
 
 import logging
 from dataclasses import dataclass
 from datetime import date
-from typing import Any
 
-from anthropic import Anthropic
-
+from cdrs_ai_agent.agent.llm import (
+    AssistantMessage,
+    CallResult,
+    LLMProvider,
+    Message,
+    ToolResultMessage,
+    ToolSpec,
+    UserMessage,
+)
 from cdrs_ai_agent.agent.tools import TOOL_DEFINITIONS, ToolExecutor
 
 logger = logging.getLogger(__name__)
 
-DEFAULT_MODEL = "claude-haiku-4-5-20251001"
 MAX_TURNS = 5
+MAX_TOKENS = 1024
+
+TOOL_SPECS: tuple[ToolSpec, ...] = tuple(
+    ToolSpec(name=t["name"], description=t["description"], parameters=t["input_schema"])
+    for t in TOOL_DEFINITIONS
+)
 
 SYSTEM_TEMPLATE = (
     "你是營造業的工地助理，協助主管掌握施工日報的簽核狀況。"
@@ -36,61 +50,49 @@ class AgentAnswer:
 
 
 class ReportAgent:
-    """施工日報助理：把使用者的問題交給 Claude，需要資料時執行工具。"""
+    """施工日報助理：把使用者的問題交給 LLM，需要資料時執行工具。"""
 
     def __init__(
         self,
-        client: Anthropic,
+        provider: LLMProvider,
         executor: ToolExecutor,
         today: date,
-        model: str = DEFAULT_MODEL,
         max_turns: int = MAX_TURNS,
     ) -> None:
-        self._client = client
+        self._provider = provider
         self._executor = executor
-        self._model = model
         self._max_turns = max_turns
         self._system = SYSTEM_TEMPLATE.format(today=today.isoformat())
 
     def ask(self, question: str) -> AgentAnswer:
-        messages: list[dict[str, Any]] = [{"role": "user", "content": question}]
+        messages: list[Message] = [UserMessage(question)]
         input_tokens = output_tokens = tool_calls = 0
 
         for turn in range(1, self._max_turns + 1):
-            response = self._client.messages.create(
-                model=self._model,
-                max_tokens=1024,
+            response = self._provider.complete(
                 system=self._system,
-                tools=TOOL_DEFINITIONS,
                 messages=messages,
+                tools=TOOL_SPECS,
+                max_tokens=MAX_TOKENS,
             )
-            input_tokens += response.usage.input_tokens
-            output_tokens += response.usage.output_tokens
+            input_tokens += response.input_tokens
+            output_tokens += response.output_tokens
             logger.info("Turn %d: stop_reason=%s", turn, response.stop_reason)
 
             if response.stop_reason != "tool_use":
-                text = "".join(b.text for b in response.content if b.type == "text")
+                text = response.text
                 if response.stop_reason == "max_tokens":
                     text += "（回答過長，已被截斷）"
                 return AgentAnswer(text, turn, tool_calls, input_tokens, output_tokens)
 
-            messages.append({"role": "assistant", "content": response.content})
-            tool_results: list[dict[str, Any]] = []
-            for block in response.content:
-                if block.type != "tool_use":
-                    continue
-                result = self._executor.execute(block.name, block.input)
+            messages.append(AssistantMessage(response.text, response.tool_calls))
+            results: list[CallResult] = []
+            for call in response.tool_calls:
+                result = self._executor.execute(call.name, call.arguments)
                 tool_calls += 1
-                logger.info("Tool %s %s -> is_error=%s", block.name, block.input, result.is_error)
-                tool_results.append(
-                    {
-                        "type": "tool_result",
-                        "tool_use_id": block.id,
-                        "content": result.content,
-                        "is_error": result.is_error,
-                    }
-                )
-            messages.append({"role": "user", "content": tool_results})
+                logger.info("Tool %s %s -> is_error=%s", call.name, call.arguments, result.is_error)
+                results.append(CallResult(call.id, result.content, result.is_error))
+            messages.append(ToolResultMessage(tuple(results)))
 
         logger.warning("Agent stopped after %d turns without a final answer", self._max_turns)
         return AgentAnswer(
