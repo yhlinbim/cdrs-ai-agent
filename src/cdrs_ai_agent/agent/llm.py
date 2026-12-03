@@ -21,6 +21,8 @@ class ToolCall:
     id: str
     name: str
     arguments: dict[str, Any]
+    # Gemini 3 系列的 thought signature；只有 Gemini adapter 會填，Anthropic 忽略
+    thought_signature: bytes | None = None
 
 
 @dataclass(frozen=True, slots=True)
