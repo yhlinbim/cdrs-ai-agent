@@ -7,6 +7,7 @@ from datetime import date
 from anthropic import Anthropic
 from dotenv import load_dotenv
 
+from cdrs_ai_agent.agent.anthropic_provider import AnthropicProvider
 from cdrs_ai_agent.agent.loop import ReportAgent
 from cdrs_ai_agent.agent.tools import ToolExecutor
 from cdrs_ai_agent.client.api import CdrsClient
@@ -28,7 +29,9 @@ def main() -> int:
 
     today = date.today()
     with CdrsClient(CdrsSettings.from_env()) as cdrs:
-        agent = ReportAgent(Anthropic(), ToolExecutor(cdrs, today), today)
+        # 組裝點：這裡決定用哪個 LLM 實作，要換模型只改這一行
+        provider = AnthropicProvider(Anthropic())
+        agent = ReportAgent(provider, ToolExecutor(cdrs, today), today)
         answer = agent.ask(question)
 
     print(answer.text)
