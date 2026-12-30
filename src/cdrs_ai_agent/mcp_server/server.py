@@ -12,6 +12,8 @@ from cdrs_ai_agent.agent.tools import ReportSource, ToolExecutor
 INSTRUCTIONS = (
     "查詢營造業施工日報的簽核狀況。所有工具都是唯讀的。"
     "需要日報資料時請使用工具，不要猜測；工具查不到就照實說。"
+    "只有使用者明確說「超過 N 天」時才使用 older_than_days；"
+    "「這一個月」「最近」等時段詞不是天數，要先澄清。"
     "如果問題含糊，或工具只能回答一部分，要先說明限制或請使用者澄清。"
 )
 
@@ -36,6 +38,8 @@ def create_server(source: ReportSource) -> MCPServer:
                 description=(
                     "只回傳「已經待簽超過」這個天數的日報（日報日期早於今天減 N 天），"
                     "例如 5 表示待簽超過 5 天。注意：這不是「最近 N 天」。"
+                    "只有使用者明確說「超過 N 天」時才使用；"
+                    "「這一個月」「最近」等時段詞不要換算成天數。"
                 ),
             ),
         ] = None,
